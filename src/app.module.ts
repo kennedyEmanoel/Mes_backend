@@ -11,6 +11,12 @@ import { ManualRecordModule } from './manual-record/manual-record.module';
 import { BranchesModule } from './branches/branches.module';
 import { ProductsModule } from './products/products.module';
 import { StepTemplatesModule } from './step-templates/step-templates.module';
+import { OperatorsModule } from './operators/operators.module';
+import { StepVariationsModule } from './step-variations/step-variations.module';
+import { TimeSlotsModule } from './time-slots/time-slots.module';
+import { ProductionCardsModule } from './production-cards/production-cards.module';
+import { DashboardModule } from './dashboard/dashboard.module';
+import { PerformanceModule } from './performance/performance.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
@@ -31,6 +37,12 @@ import { RolesGuard } from './auth/guards/roles.guard';
     BranchesModule,
     ProductsModule,
     StepTemplatesModule,
+    OperatorsModule,
+    StepVariationsModule,
+    TimeSlotsModule,
+    ProductionCardsModule,
+    DashboardModule,
+    PerformanceModule,
   ],
   controllers: [AppController],
   providers: [

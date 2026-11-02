@@ -16,19 +16,28 @@ model Branch {
 
   users            User[]
   productionOrders ProductionOrder[]
+  operators        Operator[]
+  productionCards  ProductionCard[]
 
   @@map("branches")
 }
 
 model Product {
-  id             Int      @id @default(autoincrement())
-  sku            String
-  commercialName String   @map("commercial_name")
-  version        String?
-  createdAt      DateTime @default(now()) @map("created_at")
+  id                Int      @id @default(autoincrement())
+  sku               String
+  commercialName    String   @map("commercial_name")
+  version           String?
+  description       String?  @db.VarChar(300)
+  active            Boolean  @default(true)
+  normalizedName    String   @map("normalized_name")
+  normalizedVersion String   @default("") @map("normalized_version")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
   productionOrders ProductionOrder[]
+  productionCards  ProductionCard[]
 
+  @@unique([normalizedName, normalizedVersion])
   @@map("products")
 }
 
@@ -47,6 +56,7 @@ model User {
   manualRecords   ManualRecord[]
   refreshTokens   RefreshToken[]
   stepAssignments StepAssignment[]
+  operator        Operator?
 
   @@map("users")
 }
@@ -98,12 +108,17 @@ model ProductionOrder {
 }
 
 model StepTemplate {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique
-  description String?
-  createdAt   DateTime @default(now()) @map("created_at")
+  id             Int      @id @default(autoincrement())
+  name           String
+  normalizedName String   @unique @map("normalized_name")
+  description    String?
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
 
-  steps Step[]
+  steps           Step[]
+  variations      StepVariation[]
+  productionCards ProductionCard[]
 
   @@map("step_templates")
 }
@@ -156,4 +171,112 @@ model ManualRecord {
   user   User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@map("manual_records")
+}
+
+model Operator {
+  id             Int      @id @default(autoincrement())
+  name           String   @db.VarChar(60)
+  normalizedName String   @map("normalized_name")
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  branchId Int    @map("branchId")
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  userId Int?  @unique @map("userId")
+  user   User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  cardOperators CardOperator[]
+
+  @@unique([branchId, normalizedName])
+  @@map("operators")
+}
+
+model StepVariation {
+  id             Int      @id @default(autoincrement())
+  name           String   @db.VarChar(40)
+  normalizedName String   @map("normalized_name")
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  stepTemplateId Int          @map("stepTemplateId")
+  stepTemplate   StepTemplate @relation(fields: [stepTemplateId], references: [id], onDelete: Restrict)
+
+  productionCards ProductionCard[]
+
+  @@unique([stepTemplateId, normalizedName])
+  @@map("step_variations")
+}
+
+/// Grade de faixas: fonte única para controle, painéis e análise. weekdays em ISO (1 = segunda … 7 = domingo).
+model TimeSlot {
+  id         Int     @id @default(autoincrement())
+  start      String  @map("start_time") @db.VarChar(5)
+  end        String  @map("end_time") @db.VarChar(5)
+  weekdays   Int[]
+  orderIndex Int     @map("order_index")
+  active     Boolean @default(true)
+
+  @@unique([start, end])
+  @@map("time_slots")
+}
+
+/// Único por (filial, data, produto, etapa, variação) com NULLS NOT DISTINCT, ajustado na migração.
+model ProductionCard {
+  id                  Int      @id @default(autoincrement())
+  date                DateTime @db.Date
+  defaultHourlyTarget Int      @default(40) @map("default_hourly_target")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  branchId Int    @map("branchId")
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  productId Int     @map("productId")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  stepTemplateId Int          @map("stepTemplateId")
+  stepTemplate   StepTemplate @relation(fields: [stepTemplateId], references: [id], onDelete: Restrict)
+
+  variationId Int?           @map("variationId")
+  variation   StepVariation? @relation(fields: [variationId], references: [id], onDelete: Restrict)
+
+  operators CardOperator[]
+
+  @@unique([branchId, date, productId, stepTemplateId, variationId])
+  @@map("production_cards")
+}
+
+model CardOperator {
+  id         Int      @id @default(autoincrement())
+  orderIndex Int      @map("order_index")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  cardId Int            @map("cardId")
+  card   ProductionCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  operatorId Int      @map("operatorId")
+  operator   Operator @relation(fields: [operatorId], references: [id], onDelete: Restrict)
+
+  records HourlyRecord[]
+
+  @@unique([cardId, operatorId])
+  @@map("card_operators")
+}
+
+model HourlyRecord {
+  id        Int      @id @default(autoincrement())
+  timeSlot  String   @map("time_slot") @db.VarChar(20)
+  target    Int
+  produced  Int
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cardOperatorId Int          @map("cardOperatorId")
+  cardOperator   CardOperator @relation(fields: [cardOperatorId], references: [id], onDelete: Cascade)
+
+  @@unique([cardOperatorId, timeSlot])
+  @@map("hourly_records")
 }
