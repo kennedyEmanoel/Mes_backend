@@ -9,12 +9,17 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Filiais são cadastradas pela tela Admin → Filiais (gerente, diretor ou administrador).
 model Branch {
   id        Int      @id @default(autoincrement())
   name      String   @unique
   createdAt DateTime @default(now()) @map("created_at")
 
-  users            User[]
+  /// Quem criou a filial. O gerente que cria uma filial passa a cuidar dela, além da própria.
+  createdById Int?  @map("createdById")
+  createdBy   User? @relation("BranchCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  users            User[]            @relation("BranchUsers")
   productionOrders ProductionOrder[]
   operators        Operator[]
   productionCards  ProductionCard[]
@@ -51,7 +56,9 @@ model User {
   createdAt          DateTime @default(now()) @map("created_at")
 
   branchId Int?    @map("branchId")
-  branch   Branch? @relation(fields: [branchId], references: [id])
+  branch   Branch? @relation("BranchUsers", fields: [branchId], references: [id])
+
+  createdBranches Branch[] @relation("BranchCreator")
 
   manualRecords   ManualRecord[]
   refreshTokens   RefreshToken[]
@@ -173,13 +180,15 @@ model ManualRecord {
   @@map("manual_records")
 }
 
+/// Perfil de produção de um usuário com cargo `operator`: é ele que vai para os cartões, painéis e
+/// análise. Criado e atualizado pelo UsersService, nunca cadastrado à mão. Quando o usuário muda de
+/// cargo ou é apagado, o operador fica inativo (e sem userId, se apagado) para preservar o histórico.
 model Operator {
-  id             Int      @id @default(autoincrement())
-  name           String   @db.VarChar(60)
-  normalizedName String   @map("normalized_name")
-  active         Boolean  @default(true)
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id        Int      @id @default(autoincrement())
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   branchId Int    @map("branchId")
   branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
@@ -189,7 +198,6 @@ model Operator {
 
   cardOperators CardOperator[]
 
-  @@unique([branchId, normalizedName])
   @@map("operators")
 }
 

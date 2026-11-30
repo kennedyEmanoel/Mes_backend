@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateProductionOrderDto } from './dto/create-production-order.dto';
 import { UpdateProductionOrderDto } from './dto/update-production-order.dto';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
-import { branchScope } from '../auth/utils/branch-scope.util';
+import { branchScope, canAccessBranch } from '../auth/utils/branch-scope.util';
 
 @Injectable()
 export class ProductionOrderService {
@@ -27,7 +27,7 @@ export class ProductionOrderService {
       status,
     } = createProductionOrderDto;
 
-    if (currentUser.role !== 'admin' && branch_id !== currentUser.branchId) {
+    if (!canAccessBranch(currentUser, branch_id)) {
       throw new ForbiddenException(
         'You can only create production orders in your own branch',
       );
@@ -84,11 +84,7 @@ export class ProductionOrderService {
       status,
     } = updateProductionOrderDto;
 
-    if (
-      currentUser.role !== 'admin' &&
-      branch_id !== undefined &&
-      branch_id !== currentUser.branchId
-    ) {
+    if (branch_id !== undefined && !canAccessBranch(currentUser, branch_id)) {
       throw new ForbiddenException(
         'You can only manage production orders in your own branch',
       );

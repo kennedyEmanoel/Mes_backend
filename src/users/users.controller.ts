@@ -20,7 +20,7 @@ import type { AuthenticatedUser } from '../auth/decorators/current-user.decorato
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(
     @Body() createUserDto: CreateUserDto,
@@ -48,7 +48,7 @@ export class UsersController {
     return this.usersService.findOne(+id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -58,7 +58,7 @@ export class UsersController {
     return this.usersService.update(+id, updateUserDto, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete(':id')
   remove(
     @Param('id') id: string,

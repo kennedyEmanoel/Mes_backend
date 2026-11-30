@@ -19,7 +19,7 @@ import type { AuthenticatedUser } from '../auth/decorators/current-user.decorato
 export class StepsController {
   constructor(private readonly stepsService: StepsService) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(
     @Body() createStepDto: CreateStepDto,
@@ -41,7 +41,7 @@ export class StepsController {
     return this.stepsService.findOne(+id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -51,7 +51,7 @@ export class StepsController {
     return this.stepsService.update(+id, updateStepDto, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete(':id')
   remove(
     @Param('id') id: string,
@@ -60,7 +60,7 @@ export class StepsController {
     return this.stepsService.remove(+id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post(':id/assignments')
   assignUser(
     @Param('id') id: string,
@@ -74,7 +74,7 @@ export class StepsController {
     );
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete(':id/assignments/:userId')
   unassignUser(
     @Param('id') id: string,

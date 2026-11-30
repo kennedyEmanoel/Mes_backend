@@ -6,8 +6,11 @@ import { resetDatabase } from './utils/test-db';
 import {
   ADMIN,
   apiClient,
+  createOperatorUser,
   createTestApp,
+  deactivateOperator,
   expectError,
+  OperatorBody,
   TestUser,
 } from './utils/test-app';
 
@@ -69,8 +72,8 @@ describe('Produção e painel (e2e)', () => {
 
   let produto: { id: number };
   let outroProduto: { id: number };
-  let joao: Named;
-  let maria: Named;
+  let joao: OperatorBody;
+  let maria: OperatorBody;
   let montagem: Named & { variations: Named[] };
   let soldagem: Named & { variations: Named[] };
   let gravacao: Named & { variations: Named[] };
@@ -171,8 +174,8 @@ describe('Produção e painel (e2e)', () => {
         version: 'v2',
       }),
     );
-    joao = body(await api().post('/operators', { name: 'João' }));
-    maria = body(await api().post('/operators', { name: 'Maria' }));
+    joao = await createOperatorUser(api, 'João');
+    maria = await createOperatorUser(api, 'Maria');
     const etapas = body<(Named & { variations: Named[] })[]>(
       await api().get('/step-templates'),
     );
@@ -378,15 +381,13 @@ describe('Produção e painel (e2e)', () => {
 
       expectError(await add(f.id, 9999), 404, /Operador não encontrado/);
       expectError(await add(9999, joao.id), 404, /Cartão não encontrado/);
-      await api().patch(`/operators/${maria.id}/active`, { active: false });
+      await deactivateOperator(api, maria);
       expectError(
         await add(f.id, maria.id),
         400,
         /operador MARIA está inativo/,
       );
-      const daFilial2 = body<Named>(
-        await api().post('/operators', { name: 'Zeca', branch_id: 2 }),
-      );
+      const daFilial2 = await createOperatorUser(api, 'Zeca', 2);
       expectError(await add(f.id, daFilial2.id), 400, /de outra filial/);
     });
 
@@ -579,7 +580,7 @@ describe('Produção e painel (e2e)', () => {
     });
 
     it('entrega as opções ativas para os filtros', async () => {
-      await api().patch(`/operators/${maria.id}/active`, { active: false });
+      await deactivateOperator(api, maria);
       const options = body<{
         products: { label: string }[];
         stepTemplates: (Named & { variations: Named[] })[];

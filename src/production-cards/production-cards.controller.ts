@@ -34,7 +34,7 @@ export class ProductionCardsController {
     private readonly productionCardsService: ProductionCardsService,
   ) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   async open(
     @Body() openCardDto: OpenCardDto,
@@ -81,7 +81,7 @@ export class ProductionCardsController {
     return this.productionCardsService.dayCards(query, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete('operators/:cardOperatorId')
   removeOperator(
     @Param('cardOperatorId', ParseIdPipe) cardOperatorId: number,
@@ -93,7 +93,7 @@ export class ProductionCardsController {
     );
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Put('operators/:cardOperatorId/records')
   upsertRecord(
     @Param('cardOperatorId', ParseIdPipe) cardOperatorId: number,
@@ -123,7 +123,7 @@ export class ProductionCardsController {
     return this.productionCardsService.impact(id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id/default-target')
   updateDefaultTarget(
     @Param('id', ParseIdPipe) id: number,
@@ -137,7 +137,7 @@ export class ProductionCardsController {
     );
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post(':id/operators')
   async addOperator(
     @Param('id', ParseIdPipe) id: number,
@@ -154,7 +154,7 @@ export class ProductionCardsController {
     return result;
   }
 
-  @Roles('manager', 'admin')
+  @Roles('manager', 'director', 'admin')
   @Delete(':id')
   remove(
     @Param('id', ParseIdPipe) id: number,

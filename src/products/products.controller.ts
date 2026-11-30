@@ -22,7 +22,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(@Body() createProductDto: CreateProductDto) {
     return this.productsService.create(createProductDto);
@@ -43,7 +43,7 @@ export class ProductsController {
     return this.productsService.impact(id);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id', ParseIdPipe) id: number,
@@ -52,7 +52,7 @@ export class ProductsController {
     return this.productsService.update(id, updateProductDto);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id/active')
   setActive(
     @Param('id', ParseIdPipe) id: number,
@@ -61,7 +61,7 @@ export class ProductsController {
     return this.productsService.setActive(id, active);
   }
 
-  @Roles('manager', 'admin')
+  @Roles('manager', 'director', 'admin')
   @Delete(':id')
   remove(@Param('id', ParseIdPipe) id: number) {
     return this.productsService.remove(id);

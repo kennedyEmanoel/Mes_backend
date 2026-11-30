@@ -37,13 +37,13 @@ export class StepVariationsController {
     return this.stepVariationsService.impact(id);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(@Body() createStepVariationDto: CreateStepVariationDto) {
     return this.stepVariationsService.create(createStepVariationDto);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id', ParseIdPipe) id: number,
@@ -52,7 +52,7 @@ export class StepVariationsController {
     return this.stepVariationsService.update(id, updateStepVariationDto);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id/active')
   setActive(
     @Param('id', ParseIdPipe) id: number,
@@ -61,7 +61,7 @@ export class StepVariationsController {
     return this.stepVariationsService.setActive(id, active);
   }
 
-  @Roles('manager', 'admin')
+  @Roles('manager', 'director', 'admin')
   @Delete(':id')
   remove(@Param('id', ParseIdPipe) id: number) {
     return this.stepVariationsService.remove(id);

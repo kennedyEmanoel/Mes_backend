@@ -5,5 +5,6 @@ import { OperatorsController } from './operators.controller';
 @Module({
   controllers: [OperatorsController],
   providers: [OperatorsService],
+  exports: [OperatorsService],
 })
 export class OperatorsModule {}

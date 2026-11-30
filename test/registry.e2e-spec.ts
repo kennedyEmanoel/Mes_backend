@@ -4,10 +4,12 @@ import { App } from 'supertest/types';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { resetDatabase } from './utils/test-db';
 import {
-  ADMIN,
   apiClient,
+  createOperatorUser,
   createTestApp,
+  deactivateOperator,
   expectError,
+  OperatorBody,
   TestUser,
 } from './utils/test-app';
 
@@ -79,8 +81,7 @@ describe('Cadastros (e2e)', () => {
     created<{ id: number }>(
       api().post('/products', { sku: 'SKU', commercial_name, ...extra }),
     );
-  const newOperator = (name: string, user: TestUser = ADMIN) =>
-    created(api(user).post('/operators', { name }));
+  const newOperator = (name: string) => createOperatorUser(api, name);
 
   beforeAll(async () => {
     ({ app, prisma } = await createTestApp());
@@ -91,79 +92,140 @@ describe('Cadastros (e2e)', () => {
 
   afterAll(() => app.close());
 
-  describe('operadores', () => {
-    it('normaliza o nome (espaços e maiúsculas) e devolve o cadastro completo', async () => {
-      const op = await newOperator('  maria   da silva ');
-      expect(op).toMatchObject({
-        name: 'MARIA DA SILVA',
-        active: true,
-        branchId: 1,
+  describe('operadores (vêm dos usuários com cargo operador)', () => {
+    const newUser = (name: string, role: string, branchId: number | null = 1) =>
+      created<{ id: number }>(
+        api().post('/users', {
+          name,
+          role,
+          email: `${name.toLowerCase().replace(/\W/g, '')}@teste.local`,
+          password: 'segredo123',
+          ...(branchId === null ? {} : { branch_id: branchId }),
+        }),
+      );
+    const allOperators = async () =>
+      (await api().get('/operators?include_inactive=true'))
+        .body as OperatorBody[];
+
+    it('criar usuário com cargo operador cria o operador da filial, com o nome em maiúsculas', async () => {
+      const user = await newUser('  Maria   da Silva ', 'operator', 2);
+      expect(await allOperators()).toEqual([
+        expect.objectContaining({
+          name: 'MARIA DA SILVA',
+          branchId: 2,
+          active: true,
+          userId: user.id,
+        }),
+      ]);
+    });
+
+    it('o autocadastro (cargo operador) também gera o operador', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/users/register')
+        .send({
+          name: 'Rita',
+          email: 'rita@teste.local',
+          password: 'segredo123',
+          branch_id: 1,
+        });
+      expect(res.status).toBe(201);
+      expect(names(await api().get('/operators'))).toEqual(['RITA']);
+    });
+
+    it('usuários de outros cargos não viram operadores', async () => {
+      await newUser('Gestor', 'manager');
+      await newUser('Analista', 'analyst');
+      await newUser('Chefe', 'admin', null);
+      expect(await allOperators()).toEqual([]);
+    });
+
+    it('editar nome e filial do usuário atualiza o mesmo operador', async () => {
+      const op = await createOperatorUser(api, 'Ana');
+      await api().patch(`/users/${op.userId}`, {
+        name: 'Ana Paula',
+        branch_id: 2,
       });
-      expect(op.id).toBeGreaterThan(0);
-      expect(op).toHaveProperty('createdAt');
-      expect(op).not.toHaveProperty('normalizedName');
+      expect(await allOperators()).toEqual([
+        expect.objectContaining({
+          id: op.id,
+          name: 'ANA PAULA',
+          branchId: 2,
+          active: true,
+        }),
+      ]);
     });
 
-    it('exige nome e limita o tamanho', async () => {
-      expectError(
-        await api().post('/operators', { name: '   ' }),
-        400,
-        /Nome é obrigatório/,
-      );
-      expectError(
-        await api().post('/operators', { name: 'A'.repeat(61) }),
-        400,
-        /no máximo 60/,
-      );
-      expectError(
-        await api().post('/operators', { name: 123 }),
-        400,
-        /Nome é obrigatório/,
-      );
+    it('mudar o cargo tira o operador das listas; voltar a operador reativa o mesmo registro', async () => {
+      const op = await createOperatorUser(api, 'Beto');
+
+      await deactivateOperator(api, op);
+      expect(names(await api().get('/operators'))).toEqual([]);
+      expect(await allOperators()).toEqual([
+        expect.objectContaining({ id: op.id, active: false }),
+      ]);
+
+      await api().patch(`/users/${op.userId}`, { role: 'operator' });
+      expect(await allOperators()).toEqual([
+        expect.objectContaining({ id: op.id, active: true }),
+      ]);
     });
 
-    it('recusa duplicidade ignorando acento e maiúsculas, e avisa quando o existente está inativo', async () => {
-      const joao = await newOperator('João');
-      expectError(
-        await api().post('/operators', { name: 'JOAO' }),
-        409,
-        /Já existe um operador chamado "JOÃO"\./,
-      );
-      await api().patch(`/operators/${joao.id}/active`, { active: false });
-      expectError(
-        await api().post('/operators', { name: 'joão' }),
-        409,
-        /inativo — basta reativá-lo/,
-      );
+    it('apagar usuário sem lançamentos apaga o operador junto (nada a preservar)', async () => {
+      const op = await createOperatorUser(api, 'Davi');
+
+      expect((await api().delete(`/users/${op.userId}`)).status).toBe(200);
+
+      expect(await allOperators()).toEqual([]);
     });
 
-    it('permite o mesmo nome em filiais diferentes', async () => {
-      await newOperator('ANA');
-      const outra = await created(
-        api().post('/operators', { name: 'Ana', branch_id: 2 }),
-      );
-      expect(outra).toMatchObject({ name: 'ANA', branchId: 2 });
+    it('apagar o usuário com lançamentos mantém o operador (inativo, sem vínculo) e o histórico dele', async () => {
+      const op = await createOperatorUser(api, 'Caio');
+      const prod = await newProduct('P');
+      const f = await card(prod.id, 1);
+      await assignWithRecord(f.id, op.id);
+
+      expect((await api().delete(`/users/${op.userId}`)).status).toBe(200);
+
+      expect(await allOperators()).toEqual([
+        expect.objectContaining({
+          id: op.id,
+          name: 'CAIO',
+          active: false,
+          userId: null,
+        }),
+      ]);
+      expect(await prisma.hourlyRecord.count()).toBe(1);
     });
 
-    it('atualiza o nome, aceitando o próprio nome mas não o de outro operador', async () => {
-      const ana = await newOperator('ANA');
-      await newOperator('BIA');
-      const patch = (id: number, name: string) =>
-        api().patch(`/operators/${id}`, { name });
-
-      expect((await patch(ana.id, 'Ana')).body).toMatchObject({ name: 'ANA' });
-      expect((await patch(ana.id, 'ana maria')).body).toMatchObject({
-        name: 'ANA MARIA',
+    it('cargo operador exige filial', async () => {
+      const semFilial = await api().post('/users', {
+        name: 'Sem Filial',
+        role: 'operator',
+        email: 'semfilial@teste.local',
+        password: 'segredo123',
       });
-      expectError(await patch(ana.id, 'bia'), 409, /Já existe/);
-      expectError(await patch(9999, 'X'), 404, /Operador não encontrado/);
+      expect(semFilial.status).toBe(400);
+
+      const chefe = await newUser('Chefe', 'admin', null);
+      expectError(
+        await api().patch(`/users/${chefe.id}`, { role: 'operator' }),
+        400,
+        /precisa de uma filial/,
+      );
+      expect(await allOperators()).toEqual([]);
+    });
+
+    it('aceita pessoas com o mesmo nome na mesma filial (quem identifica é o usuário)', async () => {
+      await createOperatorUser(api, 'João');
+      await createOperatorUser(api, 'joão');
+      expect(names(await api().get('/operators'))).toEqual(['JOÃO', 'JOÃO']);
     });
 
     it('lista só os ativos por padrão, em ordem alfabética', async () => {
-      await newOperator('Zélia');
-      const beto = await newOperator('Beto');
-      await newOperator('Ágata');
-      await api().patch(`/operators/${beto.id}/active`, { active: false });
+      await createOperatorUser(api, 'Zélia');
+      const beto = await createOperatorUser(api, 'Beto');
+      await createOperatorUser(api, 'Ágata');
+      await deactivateOperator(api, beto);
 
       expect(names(await api().get('/operators'))).toEqual(['ÁGATA', 'ZÉLIA']);
       expect(
@@ -171,66 +233,23 @@ describe('Cadastros (e2e)', () => {
       ).toEqual(['ÁGATA', 'BETO', 'ZÉLIA']);
     });
 
-    it('mostra o impacto e exclui o operador junto com as escalas e registros dele (o cartão continua)', async () => {
-      const livre = await newOperator('LIVRE');
-      const usado = await newOperator('USADO');
-      const outro = await newOperator('OUTRO');
-      const prod = await newProduct('P');
-      const f1 = await card(prod.id, 1, '2026-10-01');
-      const f2 = await card(prod.id, 1, '2026-10-02');
-      await assignWithRecord(f1.id, usado.id);
-      await assignWithRecord(f2.id, usado.id);
-      await assignWithRecord(f1.id, outro.id);
-
-      expect((await api().get(`/operators/${livre.id}/impact`)).body).toEqual({
-        cards: 0,
-        cardOperators: 0,
-        hourlyRecords: 0,
-        variations: 0,
-      });
-      expect((await api().get(`/operators/${usado.id}/impact`)).body).toEqual({
-        cards: 0,
-        cardOperators: 2,
-        hourlyRecords: 2,
-        variations: 0,
-      });
-
-      expect((await api().delete(`/operators/${livre.id}`)).status).toBe(200);
-      expect((await api().delete(`/operators/${usado.id}`)).status).toBe(200);
-
+    it('não existe mais cadastro manual de operadores', async () => {
+      const op = await createOperatorUser(api, 'Dani');
+      expect((await api().post('/operators', { name: 'X' })).status).toBe(404);
       expect(
-        names(await api().get('/operators?include_inactive=true')),
-      ).toEqual(['OUTRO']);
-      expect(await prisma.productionCard.count()).toBe(2);
-      expect(await prisma.cardOperator.count()).toBe(1);
-      expect(await prisma.hourlyRecord.count()).toBe(1);
-      expectError(
-        await api().delete(`/operators/${usado.id}`),
-        404,
-        /não encontrado/,
-      );
+        (await api().patch(`/operators/${op.id}`, { name: 'Y' })).status,
+      ).toBe(404);
+      expect((await api().delete(`/operators/${op.id}`)).status).toBe(404);
     });
 
-    it('restringe gestor e analista à própria filial', async () => {
+    it('restringe gestor e analista à própria filial na leitura', async () => {
       const gestor: TestUser = { role: 'manager', branchId: 1 };
-      const daFilial2 = await created(
-        api().post('/operators', { name: 'CARLA', branch_id: 2 }),
-      );
-      await newOperator('DANI');
+      const daFilial2 = await createOperatorUser(api, 'Carla', 2);
+      await createOperatorUser(api, 'Dani');
 
-      expectError(
-        await api(gestor).post('/operators', { name: 'EDU', branch_id: 2 }),
-        403,
-        /sua filial/,
-      );
       expect(names(await api(gestor).get('/operators'))).toEqual(['DANI']);
       expectError(
         await api(gestor).get(`/operators/${daFilial2.id}`),
-        404,
-        /não encontrado/,
-      );
-      expectError(
-        await api(gestor).delete(`/operators/${daFilial2.id}`),
         404,
         /não encontrado/,
       );
@@ -247,9 +266,10 @@ describe('Cadastros (e2e)', () => {
       const prod = await newProduct('P');
 
       expect((await api(tv).get('/products')).status).toBe(200);
-      expect((await api(tv).post('/operators', { name: 'X' })).status).toBe(
-        403,
-      );
+      expect(
+        (await api(tv).post('/products', { sku: 'S', commercial_name: 'X' }))
+          .status,
+      ).toBe(403);
       expect(
         (
           await api(analista).patch(`/products/${prod.id}`, {

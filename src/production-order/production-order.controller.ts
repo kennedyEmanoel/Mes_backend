@@ -20,7 +20,7 @@ export class ProductionOrderController {
     private readonly productionOrderService: ProductionOrderService,
   ) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(
     @Body() createProductionOrderDto: CreateProductionOrderDto,
@@ -45,7 +45,7 @@ export class ProductionOrderController {
     return this.productionOrderService.findOne(+id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -59,7 +59,7 @@ export class ProductionOrderController {
     );
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete(':id')
   remove(
     @Param('id') id: string,

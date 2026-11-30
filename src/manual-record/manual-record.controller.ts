@@ -39,7 +39,7 @@ export class ManualRecordController {
     return this.manualRecordService.findOne(+id, currentUser);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id') id: string,
@@ -53,7 +53,7 @@ export class ManualRecordController {
     );
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Delete(':id')
   remove(
     @Param('id') id: string,

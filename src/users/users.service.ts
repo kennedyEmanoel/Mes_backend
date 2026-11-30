@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -6,33 +7,55 @@ import {
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateUserDto } from './dto/create-user.dto';
+import { OperatorsService } from '../operators/operators.service';
+import {
+  ALL_BRANCHES_ROLES,
+  CreateUserDto,
+  UserRole,
+} from './dto/create-user.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
-import { branchScope } from '../auth/utils/branch-scope.util';
+import {
+  assertBranchAccess,
+  branchScope,
+} from '../auth/utils/branch-scope.util';
 
 const SALT_ROUNDS = 10;
 const REGISTRATION_NUMBER_LENGTH = 6;
 
+/**
+ * Hierarquia de contas: só o administrador cria, edita ou apaga administradores; diretores só
+ * administrador e diretor. Os demais cargos ficam com quem tem acesso à filial do usuário.
+ */
+function assertCanHandleRole(currentUser: AuthenticatedUser, role: string) {
+  if (role === 'admin' && currentUser.role !== 'admin') {
+    throw new ForbiddenException(
+      'Só um Administrador pode gerenciar contas de Administrador.',
+    );
+  }
+  if (role === 'director' && !ALL_BRANCHES_ROLES.includes(currentUser.role)) {
+    throw new ForbiddenException(
+      'Só Administrador ou Diretor podem gerenciar contas de Diretor.',
+    );
+  }
+}
+
+// Usuários com cargo "operator" são as pessoas escaladas nos cartões de produção. Toda gravação
+// de usuário atualiza, na mesma transação, o operador ligado a ele (OperatorsService.syncWithUser).
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly operators: OperatorsService,
+  ) {}
 
   async create(createUserDto: CreateUserDto, currentUser: AuthenticatedUser) {
     const { branch_id, name, role, email, password } = createUserDto;
 
-    if (currentUser.role !== 'admin') {
-      if (role === 'admin') {
-        throw new ForbiddenException(
-          'Only admins can create users with the admin role',
-        );
-      }
-      if (branch_id !== currentUser.branchId) {
-        throw new ForbiddenException(
-          'You can only create users in your own branch',
-        );
-      }
+    assertCanHandleRole(currentUser, role);
+    if (branch_id !== undefined) {
+      assertBranchAccess(currentUser, branch_id);
     }
 
     if (branch_id) {
@@ -90,47 +113,55 @@ export class UsersService {
     const target = await this.findOne(id, currentUser);
     const { branch_id, password, role, ...rest } = updateUserDto;
 
-    if (currentUser.role !== 'admin') {
-      if (target.role === 'admin' || role === 'admin') {
-        throw new ForbiddenException(
-          'Only admins can manage users with the admin role',
-        );
-      }
-      if (branch_id !== undefined && branch_id !== currentUser.branchId) {
-        throw new ForbiddenException(
-          'You can only manage users in your own branch',
-        );
-      }
+    assertCanHandleRole(currentUser, target.role);
+    if (role) {
+      assertCanHandleRole(currentUser, role);
+    }
+    if (branch_id !== undefined) {
+      assertBranchAccess(currentUser, branch_id);
     }
 
     if (branch_id) {
       await this.findBranchOrThrow(branch_id);
     }
+    const nextRole = (role ?? target.role) as UserRole;
+    if (
+      !ALL_BRANCHES_ROLES.includes(nextRole) &&
+      !(branch_id ?? target.branchId)
+    ) {
+      throw new BadRequestException('Este cargo precisa de uma filial.');
+    }
 
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        ...rest,
-        ...(role ? { role } : {}),
-        ...(branch_id ? { branchId: branch_id } : {}),
-        ...(password
-          ? { password: await bcrypt.hash(password, SALT_ROUNDS) }
-          : {}),
-      },
-      omit: { password: true },
+    const hashedPassword = password
+      ? await bcrypt.hash(password, SALT_ROUNDS)
+      : undefined;
+
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({
+        where: { id },
+        data: {
+          ...rest,
+          ...(role ? { role } : {}),
+          ...(branch_id ? { branchId: branch_id } : {}),
+          ...(hashedPassword ? { password: hashedPassword } : {}),
+        },
+        omit: { password: true },
+      });
+      await this.operators.syncWithUser(tx, user);
+      return user;
     });
   }
 
   async remove(id: number, currentUser: AuthenticatedUser) {
     const target = await this.findOne(id, currentUser);
+    assertCanHandleRole(currentUser, target.role);
 
-    if (currentUser.role !== 'admin' && target.role === 'admin') {
-      throw new ForbiddenException(
-        'Only admins can remove users with the admin role',
-      );
-    }
-
-    return this.prisma.user.delete({ where: { id }, omit: { password: true } });
+    // Se ele for operador com lançamentos, o operador fica (inativo, sem vínculo) para o histórico
+    // não se perder; sem lançamentos, é apagado junto (OperatorsService.releaseUser).
+    return this.prisma.$transaction(async (tx) => {
+      await this.operators.releaseUser(tx, id);
+      return tx.user.delete({ where: { id }, omit: { password: true } });
+    });
   }
 
   private async createUserRecord(data: {
@@ -143,16 +174,20 @@ export class UsersService {
     const hashedPassword = await bcrypt.hash(data.password, SALT_ROUNDS);
     const registrationNumber = await this.generateRegistrationNumber();
 
-    return this.prisma.user.create({
-      data: {
-        name: data.name,
-        role: data.role,
-        email: data.email,
-        password: hashedPassword,
-        registrationNumber,
-        branchId: data.branchId,
-      },
-      omit: { password: true },
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name: data.name,
+          role: data.role,
+          email: data.email,
+          password: hashedPassword,
+          registrationNumber,
+          branchId: data.branchId,
+        },
+        omit: { password: true },
+      });
+      await this.operators.syncWithUser(tx, user);
+      return user;
     });
   }
 

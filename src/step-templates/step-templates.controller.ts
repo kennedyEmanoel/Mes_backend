@@ -22,7 +22,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 export class StepTemplatesController {
   constructor(private readonly stepTemplatesService: StepTemplatesService) {}
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Post()
   create(@Body() createStepTemplateDto: CreateStepTemplateDto) {
     return this.stepTemplatesService.create(createStepTemplateDto);
@@ -43,7 +43,7 @@ export class StepTemplatesController {
     return this.stepTemplatesService.impact(id);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id')
   update(
     @Param('id', ParseIdPipe) id: number,
@@ -52,7 +52,7 @@ export class StepTemplatesController {
     return this.stepTemplatesService.update(id, updateStepTemplateDto);
   }
 
-  @Roles('manager', 'analyst', 'admin')
+  @Roles('manager', 'analyst', 'director', 'admin')
   @Patch(':id/active')
   setActive(
     @Param('id', ParseIdPipe) id: number,
@@ -61,7 +61,7 @@ export class StepTemplatesController {
     return this.stepTemplatesService.setActive(id, active);
   }
 
-  @Roles('manager', 'admin')
+  @Roles('manager', 'director', 'admin')
   @Delete(':id')
   remove(@Param('id', ParseIdPipe) id: number) {
     return this.stepTemplatesService.remove(id);

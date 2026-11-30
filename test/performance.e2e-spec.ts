@@ -9,8 +9,11 @@ import type {
 import { resetDatabase } from './utils/test-db';
 import {
   apiClient,
+  createOperatorUser,
   createTestApp,
+  deactivateOperator,
   expectError,
+  OperatorBody,
   TestUser,
 } from './utils/test-app';
 
@@ -27,8 +30,8 @@ describe('Análise de desempenho (e2e)', () => {
   let prisma: PrismaService;
   let api: ReturnType<typeof apiClient>;
 
-  let ana: Named;
-  let beto: Named;
+  let ana: OperatorBody;
+  let beto: OperatorBody;
   let produto: { id: number };
   let outroProduto: { id: number };
   let montagem: Named;
@@ -120,8 +123,8 @@ describe('Análise de desempenho (e2e)', () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
-    ana = body(await api().post('/operators', { name: 'Ana' }));
-    beto = body(await api().post('/operators', { name: 'Beto' }));
+    ana = await createOperatorUser(api, 'Ana');
+    beto = await createOperatorUser(api, 'Beto');
     produto = body(
       await api().post('/products', {
         sku: 'S1',
@@ -179,7 +182,7 @@ describe('Análise de desempenho (e2e)', () => {
 
     it('mantém operador inativo (o histórico dele continua analisável)', async () => {
       await register(ana.id, '2026-10-05', [[B1, 40, 38]]);
-      await api().patch(`/operators/${ana.id}/active`, { active: false });
+      await deactivateOperator(api, ana);
       expect((await options())[0]).toMatchObject({
         operator: 'ANA',
         operatorActive: false,

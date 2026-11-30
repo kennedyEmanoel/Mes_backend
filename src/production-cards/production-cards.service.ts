@@ -296,9 +296,11 @@ export class ProductionCardsService {
           },
         },
       }),
+      // Operadores = usuários com cargo "operator" (cada um tem o seu registro ligado por userId).
       this.prisma.operator.findMany({
         where: {
           active: true,
+          userId: { not: null },
           ...(branchId === null ? {} : { branchId }),
         },
         orderBy: { name: 'asc' },

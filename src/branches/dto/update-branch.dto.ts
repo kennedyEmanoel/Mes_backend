@@ -1,4 +1,4 @@
-import { PartialType } from '@nestjs/mapped-types';
 import { CreateBranchDto } from './create-branch.dto';
 
-export class UpdateBranchDto extends PartialType(CreateBranchDto) {}
+/** Filial só tem nome: renomear exige o nome novo. */
+export class UpdateBranchDto extends CreateBranchDto {}

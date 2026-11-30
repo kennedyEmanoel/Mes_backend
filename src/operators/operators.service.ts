@@ -1,20 +1,18 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { branchScope } from '../auth/utils/branch-scope.util';
-import { normalizeText } from '../common/utils/text.util';
-import { DeleteImpact } from '../common/utils/impact.util';
-import { CreateOperatorDto } from './dto/create-operator.dto';
-import { UpdateOperatorDto } from './dto/update-operator.dto';
+import { cleanText } from '../common/utils/text.util';
 import { ListOperatorsQueryDto } from './dto/list-operators-query.dto';
 
-const omit = { normalizedName: true } as const;
+/** O que do usuário decide se ele tem um operador e como esse operador aparece. */
+export interface OperatorSource {
+  id: number;
+  name: string;
+  role: string;
+  branchId: number | null;
+}
 
 @Injectable()
 export class OperatorsService {
@@ -28,14 +26,12 @@ export class OperatorsService {
         ...branchScope(currentUser),
       },
       orderBy: { name: 'asc' },
-      omit,
     });
   }
 
   async findOne(id: number, currentUser: AuthenticatedUser) {
     const operator = await this.prisma.operator.findFirst({
       where: { id, ...branchScope(currentUser) },
-      omit,
     });
     if (!operator) {
       throw new NotFoundException('Operador não encontrado.');
@@ -43,98 +39,46 @@ export class OperatorsService {
     return operator;
   }
 
-  async create(dto: CreateOperatorDto, currentUser: AuthenticatedUser) {
-    const branchId = dto.branch_id ?? currentUser.branchId;
-    if (branchId === null) {
-      throw new BadRequestException('Informe a filial do operador.');
+  /**
+   * Mantém o operador do usuário em dia. Usuário com cargo `operator` e filial tem um operador
+   * ativo, com o mesmo nome (em maiúsculas) e a mesma filial. Em qualquer outro caso o operador
+   * dele fica inativo, sem ser apagado, para o histórico de produção continuar de pé.
+   * Recebe o cliente da transação do UsersService: usuário e operador são gravados juntos.
+   */
+  async syncWithUser(db: Prisma.TransactionClient, user: OperatorSource) {
+    if (user.role !== 'operator' || user.branchId === null) {
+      await this.deactivateForUser(db, user.id);
+      return;
     }
-    if (currentUser.role !== 'admin' && branchId !== currentUser.branchId) {
-      throw new ForbiddenException(
-        'Você só pode cadastrar operadores na sua filial.',
-      );
-    }
-    const branch = await this.prisma.branch.findUnique({
-      where: { id: branchId },
-    });
-    if (!branch) {
-      throw new NotFoundException('Filial não encontrada.');
-    }
-
-    const name = dto.name.toUpperCase();
-    await this.ensureNameAvailable(branchId, name);
-    return this.prisma.operator.create({
-      data: { name, normalizedName: normalizeText(name), branchId },
-      omit,
+    const data = {
+      name: cleanText(user.name).toUpperCase(),
+      branchId: user.branchId,
+      active: true,
+    };
+    await db.operator.upsert({
+      where: { userId: user.id },
+      create: { ...data, userId: user.id },
+      update: data,
     });
   }
 
-  async update(
-    id: number,
-    dto: UpdateOperatorDto,
-    currentUser: AuthenticatedUser,
-  ) {
-    const operator = await this.findOne(id, currentUser);
-    if (dto.name === undefined) {
-      return operator;
-    }
-    const name = dto.name.toUpperCase();
-    await this.ensureNameAvailable(operator.branchId, name, id);
-    return this.prisma.operator.update({
-      where: { id },
-      data: { name, normalizedName: normalizeText(name) },
-      omit,
+  /** Tira o operador do usuário dos cartões e filtros, mantendo o histórico dele. */
+  async deactivateForUser(db: Prisma.TransactionClient, userId: number) {
+    await db.operator.updateMany({
+      where: { userId },
+      data: { active: false },
     });
   }
 
-  async setActive(id: number, active: boolean, currentUser: AuthenticatedUser) {
-    await this.findOne(id, currentUser);
-    return this.prisma.operator.update({
-      where: { id },
-      data: { active },
-      omit,
+  /**
+   * O usuário vai ser apagado. Com lançamentos de produção, o operador fica (inativo; o vínculo
+   * some pelo onDelete: SetNull) para o histórico continuar de pé. Sem nenhum, não há o que
+   * preservar: apagar evita um operador "fantasma" que ninguém vê e que travaria excluir a filial.
+   */
+  async releaseUser(db: Prisma.TransactionClient, userId: number) {
+    await db.operator.deleteMany({
+      where: { userId, cardOperators: { none: {} } },
     });
-  }
-
-  async impact(
-    id: number,
-    currentUser: AuthenticatedUser,
-  ): Promise<DeleteImpact> {
-    await this.findOne(id, currentUser);
-    const [cardOperators, hourlyRecords] = await Promise.all([
-      this.prisma.cardOperator.count({ where: { operatorId: id } }),
-      this.prisma.hourlyRecord.count({
-        where: { cardOperator: { operatorId: id } },
-      }),
-    ]);
-    return { cards: 0, cardOperators, hourlyRecords, variations: 0 };
-  }
-
-  async remove(id: number, currentUser: AuthenticatedUser) {
-    await this.findOne(id, currentUser);
-    const [, operator] = await this.prisma.$transaction([
-      this.prisma.cardOperator.deleteMany({ where: { operatorId: id } }),
-      this.prisma.operator.delete({ where: { id }, omit }),
-    ]);
-    return operator;
-  }
-
-  private async ensureNameAvailable(
-    branchId: number,
-    name: string,
-    ignoreId?: number,
-  ) {
-    const existing = await this.prisma.operator.findUnique({
-      where: {
-        branchId_normalizedName: {
-          branchId,
-          normalizedName: normalizeText(name),
-        },
-      },
-    });
-    if (existing && existing.id !== ignoreId) {
-      throw new ConflictException(
-        `Já existe um operador chamado "${existing.name}"${existing.active ? '' : ' (inativo — basta reativá-lo)'}.`,
-      );
-    }
+    await this.deactivateForUser(db, userId);
   }
 }
