@@ -104,7 +104,7 @@ export class BranchesService {
     return deleted;
   }
 
-  /** Recusa nome repetido ignorando maiúsculas, acentos e espaços ("barueri" = "Barueri"). */
+  /** Recusa nome repetido ignorando maiúsculas, acentos e espaços ("filial 1" = "Filial 1"). */
   private async ensureNameAvailable(name: string, ignoreId?: number) {
     const normalized = normalizeText(name);
     const branches = await this.prisma.branch.findMany({ select });
