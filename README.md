@@ -1,4 +1,4 @@
-# 🏭 MES - Gestão de OPs e Apontamento de Metas
+# 🏭 Production Metrics - Gestão de OPs e Apontamento de Metas
 
 Este repositório contém a API (Backend) de um Sistema de Execução de Manufatura (MES) desenvolvido para controlar de forma rigorosa o chão de fábrica. O foco central do sistema é o gerenciamento do ciclo de vida das Ordens de Produção (OPs) e o controle em tempo real da eficiência e das metas de fabricação.
 

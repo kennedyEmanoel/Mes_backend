@@ -707,4 +707,160 @@ describe('Produção e painel (e2e)', () => {
       });
     });
   });
+
+  describe('resumo da tela inicial', () => {
+    interface OperatorPerf {
+      name: string;
+      produced: number;
+      target: number;
+      efficiency: number;
+    }
+    interface SummaryBody {
+      today: { produced: number; target: number; efficiency: number | null };
+      previousDay: { date: string; produced: number; target: number } | null;
+      month: { start: string; end: string; produced: number; target: number };
+      week: { start: string; end: string };
+      operators: {
+        registered: number;
+        criticalToday: OperatorPerf[];
+        criticalWeek: OperatorPerf[];
+        top: OperatorPerf[];
+        bottom: OperatorPerf[];
+      };
+      stepsBelowTarget: {
+        label: string;
+        product: string;
+        efficiency: number;
+      }[];
+    }
+
+    const SEXTA = '2026-10-02';
+    const SABADO = '2026-10-03';
+    const names = (list: OperatorPerf[]) => list.map((o) => o.name);
+
+    async function summary(date = DIA, user: TestUser = ADMIN) {
+      const res = await api(user).get(`/dashboard/summary?date=${date}`);
+      expect(res.status).toBe(200);
+      return res.body as SummaryBody;
+    }
+
+    // DIA é segunda-feira. JOÃO 134/130 (103%), MARIA 49/70 (70%, crítica).
+    async function preencher() {
+      const m = await openCard();
+      const mj = await addOperator(m.id, joao.id);
+      const mm = await addOperator(m.id, maria.id);
+      await saveRecord(mj.id, '07:12 - 08:00', 40, 38);
+      await saveRecord(mj.id, '08:00 - 09:00', 40, 41);
+      await saveRecord(mm.id, '07:12 - 08:00', 40, 20);
+
+      const g = await openCard({
+        step_template_id: gravacao.id,
+        variation_id: variation(gravacao, 'IMEI').id,
+        default_hourly_target: 30,
+      });
+      await saveRecord(
+        (await addOperator(g.id, maria.id)).id,
+        '07:12 - 08:00',
+        30,
+        29,
+      );
+
+      const s = await openCard({
+        product_id: outroProduto.id,
+        step_template_id: soldagem.id,
+        default_hourly_target: 50,
+      });
+      await saveRecord(
+        (await addOperator(s.id, joao.id)).id,
+        '07:12 - 08:00',
+        50,
+        55,
+      );
+
+      // Sexta com produção; sábado com cartão aberto mas sem registro (não conta como "dia anterior").
+      const sexta = await openCard({ date: SEXTA });
+      await saveRecord(
+        (await addOperator(sexta.id, joao.id)).id,
+        '07:12 - 08:00',
+        40,
+        30,
+      );
+      await openCard({ date: SABADO });
+    }
+
+    it('totaliza o dia e o mês e compara com o último dia que teve produção', async () => {
+      await preencher();
+      const s = await summary();
+
+      expect(s.today).toMatchObject({ produced: 183, target: 200 });
+      expect(s.today.efficiency).toBeCloseTo(91.5);
+      expect(s.previousDay).toMatchObject({
+        date: SEXTA,
+        produced: 30,
+        target: 40,
+      });
+      expect(s.month).toMatchObject({
+        start: '2026-10-01',
+        end: DIA,
+        produced: 213,
+        target: 240,
+      });
+      expect(s.week).toEqual({ start: DIA, end: DIA });
+    });
+
+    it('lista operadores críticos, melhores/piores sem repetir ninguém e etapas abaixo da meta', async () => {
+      await preencher();
+      const s = await summary();
+
+      expect(s.operators.registered).toBe(2);
+      expect(names(s.operators.criticalToday)).toEqual(['MARIA']);
+      expect(s.operators.criticalToday[0]).toMatchObject({
+        produced: 49,
+        target: 70,
+      });
+      // Só 2 pessoas no dia: as duas entram nos melhores e a lista de piores fica vazia.
+      expect(names(s.operators.top)).toEqual(['JOÃO', 'MARIA']);
+      expect(s.operators.bottom).toEqual([]);
+      // Do pior para o melhor; Soldagem (110%) bateu a meta e não aparece.
+      expect(s.stepsBelowTarget.map((e) => e.label)).toEqual([
+        'Montagem',
+        'Gravação · IMEI',
+      ]);
+      expect(s.stepsBelowTarget[0].efficiency).toBeCloseTo(82.5);
+    });
+
+    it('a semana acumula desde segunda: no dia seguinte, sem registros, MARIA continua crítica na semana', async () => {
+      await preencher();
+      const s = await summary('2026-10-06');
+
+      expect(s.today).toEqual({ produced: 0, target: 0, efficiency: null });
+      expect(s.previousDay).toMatchObject({ date: DIA, produced: 183 });
+      expect(s.operators.criticalToday).toEqual([]);
+      expect(names(s.operators.criticalWeek)).toEqual(['MARIA']);
+      expect(s.operators.top).toEqual([]);
+      expect(s.stepsBelowTarget).toEqual([]);
+    });
+
+    it('respeita a filial: gestor de outra filial não vê a matriz e não recebe os números dela', async () => {
+      await preencher();
+      const gestor2: TestUser = { role: 'manager', branchId: 2 };
+
+      expectError(
+        await api(gestor2).get(`/dashboard/summary?date=${DIA}&branch_id=1`),
+        403,
+        /sua filial/,
+      );
+      const s = await summary(DIA, gestor2);
+      expect(s.today).toMatchObject({ produced: 0, target: 0 });
+      expect(s.previousDay).toBeNull();
+      expect(s.operators.registered).toBe(0);
+    });
+
+    it('exige uma data válida', async () => {
+      expect((await api().get('/dashboard/summary')).status).toBe(400);
+      expect(
+        (await api().get('/dashboard/summary?date=2026-02-30')).status,
+      ).toBe(400);
+    });
+  });
 });
