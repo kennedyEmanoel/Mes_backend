@@ -53,6 +53,42 @@ async function seedAdmin() {
   }
 }
 
+/**
+ * Conta de visitante da demonstração pública (perfil administrador): o frontend entra sozinho
+ * com ela (DEV_AUTO_LOGIN_* na Vercel). Só é criada com SEED_VISITOR_EMAIL e
+ * SEED_VISITOR_PASSWORD definidos. Rodar de novo restaura nome, perfil e senha, caso tenham mudado.
+ * Ponha o e-mail dela em PROTECTED_USER_EMAILS para nenhum visitante conseguir apagá-la.
+ */
+async function seedVisitor() {
+  const email = process.env.SEED_VISITOR_EMAIL;
+  const password = process.env.SEED_VISITOR_PASSWORD;
+  if (!email || !password) {
+    console.log('SEED_VISITOR_EMAIL/PASSWORD not set, skipping visitor seed.');
+    return;
+  }
+
+  const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
+  const account = {
+    name: 'Visitante',
+    role: 'admin',
+    password: hashedPassword,
+    branchId: null,
+  };
+  await prisma.user.upsert({
+    where: { email },
+    create: {
+      ...account,
+      email,
+      registrationNumber: randomBytes(REGISTRATION_NUMBER_LENGTH)
+        .toString('hex')
+        .slice(0, REGISTRATION_NUMBER_LENGTH)
+        .toUpperCase(),
+    },
+    update: account,
+  });
+  console.log(`Visitor account ensured: ${email} (admin).`);
+}
+
 async function seedStepTemplates() {
   for (const name of DEFAULT_STEP_TEMPLATES) {
     const normalizedName = normalizeText(name);
@@ -77,7 +113,9 @@ async function seedTimeSlots() {
 }
 
 async function main() {
+  // O admin vem antes: seedAdmin pula se já existir algum administrador, e o visitante também é um.
   await seedAdmin();
+  await seedVisitor();
   await seedStepTemplates();
   await seedTimeSlots();
 }

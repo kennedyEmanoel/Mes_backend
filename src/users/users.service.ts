@@ -20,6 +20,7 @@ import {
   assertBranchAccess,
   branchScope,
 } from '../auth/utils/branch-scope.util';
+import { assertNotProtected } from './protected-accounts';
 
 const SALT_ROUNDS = 10;
 const REGISTRATION_NUMBER_LENGTH = 6;
@@ -113,6 +114,7 @@ export class UsersService {
     const target = await this.findOne(id, currentUser);
     const { branch_id, password, role, ...rest } = updateUserDto;
 
+    assertNotProtected(target.email);
     assertCanHandleRole(currentUser, target.role);
     if (role) {
       assertCanHandleRole(currentUser, role);
@@ -154,6 +156,7 @@ export class UsersService {
 
   async remove(id: number, currentUser: AuthenticatedUser) {
     const target = await this.findOne(id, currentUser);
+    assertNotProtected(target.email);
     assertCanHandleRole(currentUser, target.role);
 
     // Se ele for operador com lançamentos, o operador fica (inativo, sem vínculo) para o histórico
